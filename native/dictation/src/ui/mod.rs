@@ -460,13 +460,14 @@ impl App {
     fn open_panel_near_pill(&mut self) {
         let top = self.top();
         let (px, py, pw, ph) = self.pill.pill_rect_on_screen(top);
-        let s = self.pill.scale;
         let m = window::monitor_at((px + pw / 2.0) as i32, (py + ph / 2.0) as i32, true).unwrap();
+        self.panel.opens_down = self.pill.opens_down(top);
+        let room = if self.panel.opens_down { m.work.bottom as f32 - (py + ph) } else { py - m.work.top as f32 };
+        let s = self.fit_scale(self.pill.scale, room);
         self.panel.scale = s;
         self.voice.scale = s;
         let (w, h) = self.panel.phys_size();
         let mut x = (px + pw) as i32 - ((PANEL_W + INSET) * s).round() as i32;
-        self.panel.opens_down = self.pill.opens_down(top);
         let y = if self.panel.opens_down {
             (py + ph) as i32 + ((6.0 - INSET) * s).round() as i32
         } else {
@@ -480,13 +481,21 @@ impl App {
 
     fn open_standalone(&mut self) {
         let m = window::primary();
-        self.panel.scale = m.scale;
-        self.voice.scale = m.scale;
+        let s = self.fit_scale(m.scale, (m.work.bottom - m.work.top) as f32 - 96.0 * m.scale);
+        self.panel.scale = s;
+        self.voice.scale = s;
         let (w, h) = self.panel.phys_size();
         let x = m.work.left + ((m.work.right - m.work.left) - w as i32) / 2;
-        let y = m.work.bottom - h as i32 - (96.0 * m.scale) as i32;
+        let y = (m.work.bottom - h as i32 - (96.0 * m.scale) as i32).max(m.work.top);
         self.panel.opens_down = false;
         self.open_panel_at(x, y);
+    }
+
+    /// The monitor's scale, made smaller when the taller panel would not fit
+    /// in `room` physical px (1080p at 125 %+ with every dictation row).
+    fn fit_scale(&self, scale: f32, room: f32) -> f32 {
+        let need = self.panel.content_height().max(self.voice.content_height()) + 2.0 * INSET + 8.0;
+        scale.min(room / need).max(scale * 0.6)
     }
 
     fn open_panel_at(&mut self, x: i32, y: i32) {

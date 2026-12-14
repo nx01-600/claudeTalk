@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.0 — end a dictation your way: silence, the keys, or "Listo Claude"
+
+- **Stop phrase.** Say "Listo Claude" ("Done Claude" in English) at the end
+  of a dictation and it ends right there and is sent, without the phrase.
+  Change the words in the gear ("Stop phrase") or with
+  `/talk set stop_phrase "Cambio y fuera"`; switch it off with
+  "End with …" or `/talk set stop_word off`.
+- **Silence can stop ending dictations.** Turn off "Stop on silence" and you
+  can pause as long as you like: only another tap of the keys or the stop
+  phrase ends it (`/talk set silence_stop off`). Every way to end a dictation
+  is its own switch.
+- **A second tap of the keys now sends.** Before, it threw the recording
+  away like `Esc`; now it ends it and sends what you said. `Esc` still cancels.
 ## 0.9.0 — pick your mic and speakers, noise suppression, settings that explain themselves
 
 - **Choose the microphone.** The gear panel has a "Microphone" row: click it

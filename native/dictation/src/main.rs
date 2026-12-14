@@ -135,7 +135,7 @@ fn main() {
     });
 
     let hooks = {
-        let (s1, s2, s3, s4, s5, s6) = (shared.clone(), shared.clone(), shared.clone(), shared.clone(), shared.clone(), shared.clone());
+        let (s1, s2, s3, s4, s5, s6, s7) = (shared.clone(), shared.clone(), shared.clone(), shared.clone(), shared.clone(), shared.clone(), shared.clone());
         wake::Hooks {
             should_listen: Box::new(move || s1.config.lock().unwrap().bool("wake_word") && ct_core::paths::talk_flag().exists()),
             is_busy: Box::new(move || s2.busy()),
@@ -145,6 +145,10 @@ fn main() {
                 (l != "auto").then_some(l)
             }),
             phrase: Box::new(move || s5.config.lock().unwrap().str("wake_phrase")),
+            stop_phrase: Box::new(move || {
+                let c = s7.config.lock().unwrap();
+                if c.bool("stop_word") { c.str("stop_phrase") } else { String::new() }
+            }),
             on_wake: Box::new(move || s6.on_wake()),
         }
     };

@@ -3,10 +3,10 @@
 //! Recording runs on a worker thread; everything the UI shows goes through
 //! `post` to the UI thread.
 
-use crate::audio::{self, Mic, RecordParams};
+use crate::audio::{self, Control, Mic, RecordParams};
 use crate::config::Config;
 use crate::stt::{prompt_for, Transcriber};
-use crate::{hotkey, inject, signals, sounds};
+use crate::{hotkey, inject, signals, sounds, wake};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -89,7 +89,7 @@ impl Shared {
         (l != "auto").then_some(l)
     }
 
-    /// Chord tap: the first starts, a second one cuts the recording short.
+    /// Chord tap: the first starts, a second one ends the recording and sends it.
     pub fn on_press(self: &Arc<Self>) {
         if self.busy.swap(true, Ordering::SeqCst) {
             self.force_stop.store(true, Ordering::SeqCst);
@@ -108,15 +108,18 @@ impl Shared {
         std::thread::spawn(move || me.worker(true));
     }
 
-    fn should_cancel(&self, esc: &hotkey::EscapeGrab) -> bool {
-        if self.force_stop.load(Ordering::SeqCst) || self.cancel.load(Ordering::SeqCst) {
-            return true;
+    fn control(&self, esc: &hotkey::EscapeGrab) -> Control {
+        if self.cancel.load(Ordering::SeqCst) {
+            return Control::Cancel;
         }
         if esc.pressed() || hotkey::is_key_down(hotkey::VK_ESCAPE) {
             self.cancel.store(true, Ordering::SeqCst);
-            return true;
+            return Control::Cancel;
         }
-        false
+        if self.force_stop.load(Ordering::SeqCst) {
+            return Control::End;
+        }
+        Control::Go
     }
 
     fn done(&self) {
@@ -151,9 +154,10 @@ impl Shared {
             println!("[wake] no tracked Claude session; using {topic:?}");
             target = Tracked { hwnd: h as isize, topic, pid: None };
         }
-        let (sound, silence_ms, sens, auto_enter, lang) = {
+        let (sound, silence_ms, sens, auto_enter, lang, stop_on_silence, stop_phrase) = {
             let c = self.config.lock().unwrap();
-            (c.bool("sound"), c.f64("silence_ms", 2000.0) as usize, c.f64("sensitivity", 50.0), c.bool("auto_enter"), c.str("language"))
+            let phrase = if c.bool("stop_word") { c.str("stop_phrase") } else { String::new() };
+            (c.bool("sound"), c.f64("silence_ms", 2000.0) as usize, c.f64("sensitivity", 50.0), c.bool("auto_enter"), c.str("language"), c.bool("stop_on_silence"), phrase)
         };
         self.post(UiEvent::RecordingStarted);
         signals::set_ducking(true);
@@ -167,10 +171,23 @@ impl Shared {
             silence_margin: margin,
             peak_ratio,
             start_timeout_ms: woken.then_some(WAKE_START_TIMEOUT_MS),
+            stop_on_silence,
+        };
+        // At each pause: was the stop phrase the last thing said?
+        let on_pause = |tail: &[f32]| {
+            if stop_phrase.trim().is_empty() {
+                return false;
+            }
+            let heard = self.transcriber.transcribe(tail, self.language().as_deref(), "").unwrap_or_default();
+            let hit = wake::strip_stop_phrase(&heard, &stop_phrase).is_some();
+            if hit {
+                println!("[recording] stop phrase heard");
+            }
+            hit
         };
         let esc = hotkey::EscapeGrab::new();
         let result = match Mic::open() {
-            Ok(mic) => audio::record_until_silence(|| mic.read(), &params, || self.should_cancel(&esc), |l| self.post(UiEvent::Level(l))).ok(),
+            Ok(mic) => audio::record_until_silence(|| mic.read(), &params, || self.control(&esc), on_pause, |l| self.post(UiEvent::Level(l))).ok(),
             Err(e) => {
                 println!("[recording] mic error: {e}");
                 None
@@ -197,6 +214,7 @@ impl Shared {
                 String::new()
             }
         };
+        let text = wake::strip_stop_phrase(&text, &stop_phrase).unwrap_or(text);
         // the length only: what the user said never goes into the log
         println!("[text] {} words ({:.2}s)", text.split_whitespace().count(), t0.elapsed().as_secs_f64());
         if text.is_empty() {

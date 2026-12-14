@@ -61,6 +61,9 @@ NFD, and combining marks dropped.
 | enter, auto_enter, send | auto_enter | bool |
 | wake, wake_word, oye | wake_word | bool |
 | phrase, wake_phrase, frase | wake_phrase | whitespace collapsed, not empty, at most 40 chars |
+| silence_stop, stop_on_silence, corte | stop_on_silence | bool |
+| stop_word, frase_fin_on | stop_word | bool |
+| stop_phrase, frase_fin | stop_phrase | like wake_phrase |
 | spoken, speak_only_spoken, solo_voz | speak_only_spoken | bool |
 | share, show_in_capture, capture | show_in_capture | bool |
 | position, posicion | position | `^(bottom\|abajo)` → bottom, `^(top\|arriba)` → top |
@@ -119,7 +122,8 @@ errors exit 1.
 | `.claude/claudetalk.local.md` | Found by walking up from cwd, else `CLAUDE_PROJECT_DIR`, else cwd. Key `skip_code` (default true), read with regex ``(?m)^\s*KEY\s*:\s*"?([^"\r\n]+?)"?\s*$``. |
 
 `dictation.json` defaults:
-- `hotkey [0x11,0x10,0x20]`, `silence_ms 2000`, `sensitivity 50`
+- `hotkey [0x11,0x10,0x20]`, `silence_ms 2000`, `stop_on_silence true`, `sensitivity 50`
+- `stop_word true`, `stop_phrase` = the pack's (`"Listo Claude"`, `"Done Claude"`)
   (legacy low/medium/high = 25/50/75)
 - `sound true`, `auto_enter false`
 - `wake_word false`, `wake_phrase "Oye Claude"`, `speak_only_spoken false`
@@ -384,3 +388,4 @@ Fragile details that must survive:
 - **v0.9.0 (names):** device names are the Windows FriendlyName ("Microphone Array (Intel® ...)"): cpal 0.18's description name, and in cpal 0.17 (rodio) the description's first extended line (`ct_core::audio_out::friendly_name`).
 - **v0.9.0 (noise):** with `noise_suppression` on (default), `audio::Chain` resamples the mic to 48 kHz, runs nnnoiseless (RNNoise, 480-sample frames, i16 scale) and resamples to 16 kHz; off, it resamples straight to 16 kHz. `audio::MIN_FLOOR` (record and wake floors) is 3e-4, up from 1e-4: RNNoise leaves a quiet room at ~3e-5 RMS. Corpus WER 5.44 % → 5.02 % (bench `--denoise`).
 - **v0.9.0 (hints):** both panels end with a hint area (`HINT_H` 40) that shows what the pointed row does (`panel::hint`, by setting key; default "Point at a setting to see what it does."). The hints are UI_TEXT entries. Spanish labels: "Efecto vidrio", "Pausa para terminar", "Hablar solo si dicto", "Botón para callar a Claude"; "System default" is "Predeterminado".
+- **v1.0.0 (stop modes):** `record_until_silence` takes `control` (Go / End / Cancel) and `on_pause`. A second hotkey tap is `End`: the recording stops and is transcribed and sent (before, it was discarded like Esc). With `stop_on_silence` off, silence never ends it (still `MAX_RECORDING_S`, and the wake start timeout). After >= 400 ms of speech, a 600 ms pause hands the last 3 s to `on_pause`, which transcribes it and ends the recording when `wake::strip_stop_phrase` finds `stop_phrase` (only with `stop_word` on) at the end (last N or N-1 words, 75 % similar). The phrase is stripped from the final text too. A recording with < 100 ms of speech returns Cancelled (keys tapped twice in silence). The wake listener ignores a burst that ends with the stop phrase. The mic channel holds 500 blocks (15 s, was 100) so a slow stop-phrase check drops no audio. Packs have `stop_phrase` (serde default ""); switching language swaps a stock stop phrase like the wake phrase.

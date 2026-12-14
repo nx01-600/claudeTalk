@@ -60,7 +60,8 @@ impl Mic {
         let format = supported.sample_format();
         let config: cpal::StreamConfig = supported.into();
         // ~3 s of backlog; a stalled reader drops blocks instead of growing.
-        let (tx, rx) = sync_channel::<Vec<f32>>(100);
+        // 15 s: the stop-phrase check runs Whisper on the recording thread (slow on CPU)
+        let (tx, rx) = sync_channel::<Vec<f32>>(500);
         let mut chain = Chain::new(rate, denoise);
         let mut pending: Vec<f32> = Vec::with_capacity(BLOCK * 2);
         let mut mono: Vec<f32> = Vec::new();
@@ -292,25 +293,47 @@ pub struct RecordParams {
     pub peak_ratio: f32,
     /// Give up if no speech starts within this time (wake-word starts).
     pub start_timeout_ms: Option<f64>,
+    /// Off: silence never ends the recording (only the keys or the stop phrase).
+    pub stop_on_silence: bool,
 }
 
-/// Records until sustained silence. `should_cancel` is polled every block
-/// (second hotkey tap, Esc); `on_level` gets 0..1 for the level bars.
+/// What the recording loop does next, asked every block.
+#[derive(PartialEq)]
+pub enum Control {
+    Go,
+    /// Second hotkey tap: end and keep what was said.
+    End,
+    /// Esc: throw it away.
+    Cancel,
+}
+
+/// A pause this long after speech asks `on_pause` whether the stop phrase was said.
+const PAUSE_CHECK_MS: usize = 600;
+/// The audio `on_pause` gets: the end of the recording, enough for the phrase.
+const PAUSE_TAIL_MS: usize = 3000;
+
+/// Records until sustained silence (if `stop_on_silence`). `control` is
+/// polled every block (second hotkey tap, Esc); `on_pause` gets the last
+/// seconds at each pause after speech and returns true to end there;
+/// `on_level` gets 0..1 for the level bars.
 pub fn record_until_silence(
     mut next_block: impl FnMut() -> Option<Vec<f32>>,
     p: &RecordParams,
-    mut should_cancel: impl FnMut() -> bool,
+    mut control: impl FnMut() -> Control,
+    mut on_pause: impl FnMut(&[f32]) -> bool,
     mut on_level: impl FnMut(f32),
 ) -> Result<Vec<f32>, Cancelled> {
     let mut pcm: Vec<f32> = Vec::new();
     let mut recent: std::collections::VecDeque<f32> = std::collections::VecDeque::new();
     let mut loud: Vec<f32> = Vec::new();
     let mut peak = 0.0f32;
-    let (mut silence_ms, mut speech_ms) = (0usize, 0usize);
+    let (mut silence_ms, mut speech_ms, mut unchecked_ms) = (0usize, 0usize, 0usize);
     let start = Instant::now();
     loop {
-        if should_cancel() {
-            return Err(Cancelled);
+        match control() {
+            Control::Go => {}
+            Control::End => break,
+            Control::Cancel => return Err(Cancelled),
         }
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
         if elapsed > MAX_RECORDING_S * 1000.0 {
@@ -338,17 +361,29 @@ pub fn record_until_silence(
         if level > threshold {
             silence_ms = 0;
             speech_ms += BLOCK_MS;
+            unchecked_ms += BLOCK_MS;
         } else {
             silence_ms += BLOCK_MS;
         }
-        if speech_ms >= MIN_SPEECH_MS && silence_ms >= p.silence_hold_ms {
+        if p.stop_on_silence && speech_ms >= MIN_SPEECH_MS && silence_ms >= p.silence_hold_ms {
             break;
+        }
+        if silence_ms >= PAUSE_CHECK_MS && unchecked_ms >= MIN_SPEECH_MS {
+            unchecked_ms = 0;
+            let tail = pcm.len().saturating_sub(PAUSE_TAIL_MS * SAMPLE_RATE / 1000);
+            if on_pause(&pcm[tail..]) {
+                break;
+            }
         }
         if let Some(t) = p.start_timeout_ms {
             if speech_ms < MIN_SPEECH_MS && elapsed > t {
                 return Err(Cancelled);
             }
         }
+    }
+    // Ended by the keys (or the cap) with nothing said: Whisper would make up text.
+    if speech_ms < MIN_SPEECH_MS / 4 {
+        return Err(Cancelled);
     }
     Ok(pcm)
 }
@@ -612,13 +647,40 @@ mod tests {
         blocks.extend((0..400).map(noise)); // 12 s of room noise
         let total = blocks.len();
         let mut it = blocks.into_iter().map(|l| vec![l; BLOCK]);
-        let p = RecordParams { silence_hold_ms: 2000, silence_margin: 3.5, peak_ratio: 0.12, start_timeout_ms: None };
+        let p = RecordParams { silence_hold_ms: 2000, silence_margin: 3.5, peak_ratio: 0.12, start_timeout_ms: None, stop_on_silence: true };
         let mut bars = Vec::new();
-        let pcm = record_until_silence(|| it.next(), &p, || false, |l| bars.push(l)).ok().unwrap();
+        let pcm = record_until_silence(|| it.next(), &p, || Control::Go, |_| false, |l| bars.push(l)).ok().unwrap();
         assert!(pcm.len() < total * BLOCK / 2, "stopped after {} of {total} blocks", pcm.len() / BLOCK);
         // the bars stay low over the room noise before speech
         let quiet = bars[..45].iter().cloned().fold(0.0f32, f32::max);
         assert!(quiet < 0.5, "bars at {quiet} over room noise");
+    }
+
+    #[test]
+    fn manual_mode_ignores_silence_and_ends_on_the_phrase_or_the_keys() {
+        // 1 s of speech, 12 s of quiet, 1 s of speech (the phrase), quiet
+        let mut blocks: Vec<f32> = vec![0.005; 30];
+        blocks.extend((0..30).map(|_| 0.1));
+        blocks.extend((0..400).map(|_| 0.005));
+        blocks.extend((0..30).map(|_| 0.1));
+        blocks.extend((0..400).map(|_| 0.005));
+        let p = RecordParams { silence_hold_ms: 2000, silence_margin: 3.5, peak_ratio: 0.12, start_timeout_ms: None, stop_on_silence: false };
+        let mut pauses = 0;
+        let mut it = blocks.iter().map(|&l| vec![l; BLOCK]);
+        let pcm = record_until_silence(|| it.next(), &p, || Control::Go, |_| { pauses += 1; pauses == 2 }, |_| {}).ok().unwrap();
+        // past the first pause and the 12 s of quiet, ended at the second pause
+        assert_eq!(pauses, 2);
+        let n = pcm.len() / BLOCK;
+        assert!(n > 490 && n < 520, "stopped after {n} blocks");
+        // with no phrase, only the keys end it
+        let mut it = blocks.iter().map(|&l| vec![l; BLOCK]);
+        let mut polls = 0;
+        let pcm = record_until_silence(|| it.next(), &p, || { polls += 1; if polls > 600 { Control::End } else { Control::Go } }, |_| false, |_| {}).ok().unwrap();
+        assert_eq!(pcm.len() / BLOCK, 600);
+        // keys tapped twice with nothing said: nothing to transcribe
+        let mut it = std::iter::repeat_with(|| vec![0.005f32; BLOCK]);
+        let mut polls = 0;
+        assert!(record_until_silence(|| it.next(), &p, || { polls += 1; if polls > 100 { Control::End } else { Control::Go } }, |_| false, |_| {}).is_err());
     }
 
     #[test]

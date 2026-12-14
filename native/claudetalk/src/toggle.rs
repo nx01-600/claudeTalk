@@ -22,6 +22,9 @@ const HELP: &str = r#"Settings (set <setting> <value>):
   rate         slow | normal | fast | faster | +N% | -N%   (Claude's speed)
   volume       0-100                                     (Claude's volume)
   silence      seconds, 0.5 to 10   (pause that ends a dictation)
+  silence_stop on | off   (off = silence never ends a dictation; only the keys or the stop phrase)
+  stop_word    on | off   (saying the stop phrase ends and sends a dictation)
+  stop_phrase  any words, e.g. "Listo Claude"   (the stop phrase; each language has its default)
   sensitivity  0 to 100   (mic sensitivity; higher picks up a softer voice)
   hotkey       keys joined by +, e.g. ctrl+shift+space, alt+f2, lctrl+lshift+space
   mic          default | part of a microphone's name   (which mic dictation listens to)
@@ -236,6 +239,22 @@ pub fn resolve(name: &str, v: &str) -> Result<(&'static str, Value, String), Str
     }
     if is(&["wake", "wake_word", "oye"]) {
         return boolean("wake_word", "wake phrase");
+    }
+    if is(&["silence_stop", "stop_on_silence", "corte"]) {
+        return boolean("stop_on_silence", "stop on silence");
+    }
+    if is(&["stop_word", "frase_fin_on"]) {
+        return boolean("stop_word", "stop phrase");
+    }
+    if is(&["stop_phrase", "frase_fin"]) {
+        let phrase = v.split_whitespace().collect::<Vec<_>>().join(" ");
+        if phrase.is_empty() {
+            return Err("the stop phrase can't be empty (turn it off with: set stop_word off).".into());
+        }
+        if phrase.encode_utf16().count() > 40 {
+            return Err("the stop phrase is 40 characters at most.".into());
+        }
+        return Ok(("stop_phrase", json!(phrase), format!("stop phrase \"{phrase}\"")));
     }
     if is(&["phrase", "wake_phrase", "frase"]) {
         let phrase = v.split_whitespace().collect::<Vec<_>>().join(" ");

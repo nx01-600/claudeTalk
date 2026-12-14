@@ -97,7 +97,10 @@ fn hint(row: &Row) -> &'static str {
     };
     match key {
         "hotkey" => "Shortcut that starts and stops a dictation. Click it and press the new keys.",
+        "stop_on_silence" => "Off: staying quiet never ends a dictation; only the keys or the stop phrase do.",
         "silence_ms" => "How long you have to stay quiet for the dictation to end and be sent.",
+        "stop_word" => "Saying the phrase at the end of a dictation ends it and sends it, without the phrase.",
+        "stop_phrase" => "The words that end a dictation. Click to change them.",
         "sensitivity" => "Higher picks up a softer or farther voice; lower ignores more background sound.",
         "input_device" => "Which microphone the dictation and the wake phrase listen to.",
         "noise_suppression" => "Removes fans, hum and room noise from the mic before transcribing.",
@@ -167,7 +170,10 @@ fn rows(kind: Kind) -> Vec<Row> {
         Kind::Dictation => vec![
             Group("Activation"),
             Hotkey("Keys"),
+            Toggle("Stop on silence", "stop_on_silence"),
             Slider("Silence cutoff", "silence_ms", Range { low: 500.0, high: 10000.0, step: 250.0, fmt: Some(silence_fmt) }),
+            Toggle("\u{2}stop", "stop_word"), // label built from the phrase
+            Text("Stop phrase", "stop_phrase"),
             Slider("Mic sensitivity", "sensitivity", PERCENT),
             Device("Microphone", "input_device"),
             Toggle("Noise suppression", "noise_suppression"),
@@ -770,6 +776,7 @@ impl Panel {
         let label = match row {
             Row::Hotkey(l) | Row::Slider(l, ..) | Row::Segment(l, ..) | Row::Text(l, _) | Row::Device(l, _) => tr(l),
             Row::Toggle(l, _) if l.starts_with('\u{0}') => tr("Start with \u{201c}{phrase}\u{201d}").replace("{phrase}", &cfg.str("wake_phrase")),
+            Row::Toggle(l, _) if l.starts_with('\u{2}') => tr("End with \u{201c}{phrase}\u{201d}").replace("{phrase}", &cfg.str("stop_phrase")),
             Row::Toggle(l, _) => tr(l),
             _ => String::new(),
         };

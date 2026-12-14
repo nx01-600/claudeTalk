@@ -134,6 +134,30 @@ pub fn is_wake_phrase(text: &str, strict: bool, phrase: &str) -> bool {
     !words.is_empty() && words.len() <= SHORT_WORDS && short_re().is_match(words[words.len() - 1])
 }
 
+/// The text without the stop phrase at its end ("Arregla el bug. Listo,
+/// Claude." -> "Arregla el bug."), or None when it doesn't end with it.
+/// Whisper may join two words, so one word less is tried too (not one more:
+/// "pregúntale esto a Claude" is 80 % like "listo claude").
+pub fn strip_stop_phrase(text: &str, phrase: &str) -> Option<String> {
+    let phrase = normalize(phrase);
+    if phrase.is_empty() {
+        return None;
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let n = phrase.split(' ').count();
+    for take in [n, n.saturating_sub(1)] {
+        if take == 0 || take > words.len() {
+            continue;
+        }
+        let cut = words.len() - take;
+        if seq_ratio(&normalize(&words[cut..].join(" ")), &phrase) >= PHRASE_SIMILARITY {
+            let rest = words[..cut].join(" ");
+            return Some(rest.trim_end_matches(|c: char| c == ',' || c == ';' || c == ':' || c.is_whitespace()).to_string());
+        }
+    }
+    None
+}
+
 /// Claude's voice may be on the speakers: a phrase is playing or queued.
 pub fn claude_is_talking() -> bool {
     crate::signals::speaking() || !ct_core::queue::pending().is_empty()
@@ -145,6 +169,8 @@ pub struct Hooks {
     pub margin: Box<dyn Fn() -> f32 + Send>,
     pub language: Box<dyn Fn() -> Option<String> + Send>,
     pub phrase: Box<dyn Fn() -> String + Send>,
+    /// The stop phrase ("" when off): heard alone it ends nothing, and must not start a dictation.
+    pub stop_phrase: Box<dyn Fn() -> String + Send>,
     pub on_wake: Box<dyn Fn() + Send>,
 }
 
@@ -273,7 +299,8 @@ fn check(pcm: &[f32], strict: bool, transcriber: &Transcriber, vad: &mut Vad, h:
     if text.is_empty() {
         return false;
     }
-    let hit = is_wake_phrase(&text, strict, &(h.phrase)());
+    // "Listo Claude" said after a dictation already ended would match "Claude" alone
+    let hit = is_wake_phrase(&text, strict, &(h.phrase)()) && strip_stop_phrase(&text, &(h.stop_phrase)()).is_none();
     // Not the text: the wake listener hears everything said near the mic.
     println!("[wake] heard {} words{}", text.split_whitespace().count(), if hit { " -> wake" } else { "" });
     if hit && (h.should_listen)() && !(h.is_busy)() {
@@ -310,6 +337,30 @@ mod tests {
         assert!(is_wake_phrase("hola yarvis", false, "Hola Jarvis"));
         assert!(!is_wake_phrase("hola cómo estás", false, "Hola Jarvis"));
         assert!(!is_wake_phrase("", false, "Hola Jarvis"));
+    }
+
+    #[test]
+    fn stop_phrase_alone_is_not_a_wake() {
+        // the short form ("Claude." alone) would take it; check() drops it
+        assert!(is_wake_phrase("Listo Claude.", false, "Oye Claude"));
+        assert!(strip_stop_phrase("Listo Claude.", "Listo Claude").is_some());
+        assert!(strip_stop_phrase("Oye Claude", "Listo Claude").is_none());
+    }
+
+    #[test]
+    fn stop_phrase() {
+        assert_eq!(strip_stop_phrase("Arregla el bug. Listo, Claude.", "Listo Claude").as_deref(), Some("Arregla el bug."));
+        assert_eq!(strip_stop_phrase("arregla el bug, listo cloud", "Listo Claude").as_deref(), Some("arregla el bug"));
+        assert_eq!(strip_stop_phrase("Listo Claude.", "Listo Claude").as_deref(), Some(""));
+        assert_eq!(strip_stop_phrase("Fix it. Done, Claude!", "Done Claude").as_deref(), Some("Fix it."));
+        assert_eq!(strip_stop_phrase("listo claude ahora arregla el bug", "Listo Claude"), None);
+        assert_eq!(strip_stop_phrase("arregla el bug", "Listo Claude"), None);
+        assert_eq!(strip_stop_phrase("Listo Claude", ""), None);
+        assert_eq!(strip_stop_phrase("Listoclaude.", "Listo Claude").as_deref(), Some(""));
+        assert_eq!(strip_stop_phrase("pregúntale esto a Claude", "Listo Claude"), None);
+        assert_eq!(strip_stop_phrase("dile eso a Claude.", "Listo Claude"), None);
+        assert_eq!(strip_stop_phrase("le pregunté a Claude", "Listo Claude"), None);
+        assert_eq!(strip_stop_phrase("hola Claude", "Listo Claude"), None);
     }
 
     #[test]

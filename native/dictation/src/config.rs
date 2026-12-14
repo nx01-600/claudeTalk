@@ -15,6 +15,9 @@ pub fn defaults() -> Map<String, Value> {
     let v = json!({
         "hotkey": [0x11, 0x10, 0x20],
         "silence_ms": 2000,
+        "stop_on_silence": true,
+        "stop_word": true,
+        "stop_phrase": pack.stop_phrase,
         "sensitivity": 50,
         "sound": true,
         "auto_enter": false,

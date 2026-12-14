@@ -8,6 +8,7 @@ claudeTalk has **one language setting**. Changing it switches, together:
 | The dictation language (what Whisper transcribes) | the pack's `code`, unless **Detect language automatically** is on |
 | Whisper's hint sentence (helps with technical words) | the pack's `whisper_prompt` |
 | The default wake phrase ("Oye Claude", "Hey Claude", ...) | the pack's `wake_phrase`; a phrase you wrote yourself is kept |
+| The default stop phrase ("Listo Claude", "Done Claude", ...) | the pack's `stop_phrase` ("Done Claude" when missing); a phrase you wrote yourself is kept |
 | The fixed spoken lines: the gear's voice and volume samples, "I left the answer on screen" | the pack's `sample_voice`, `sample_volume`, `left_on_screen` |
 | The gear panel and the tray menu | the pack's `ui` |
 | What talk mode tells Claude | the rules name the language; Claude still answers in the language you write or speak to it |
@@ -70,6 +71,7 @@ install a new pack over it). Built-in packs can't be replaced.
     { "id": "fr-FR-DeniseNeural", "name": "Denise" }
   ],
   "wake_phrase": "Dis Claude",
+  "stop_phrase": "Merci Claude",
   "sample_voice": "Bonjour, voici ma voix quand je te parle.",
   "sample_volume": "Bonjour, voici le volume de ma voix.",
   "left_on_screen": "Je t'ai laissé la réponse à l'écran.",

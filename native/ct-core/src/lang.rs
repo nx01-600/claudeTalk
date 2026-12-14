@@ -36,6 +36,10 @@ pub struct Pack {
     pub voices: Vec<Voice>,
     /// Default wake phrase, e.g. "Oye Claude"
     pub wake_phrase: String,
+    /// Default phrase that ends a dictation, e.g. "Listo Claude". Packs
+    /// written before v1.0 have none: they get the English one.
+    #[serde(default = "english_stop_phrase")]
+    pub stop_phrase: String,
     /// Played when a voice is picked in the gear panel
     pub sample_voice: String,
     /// Played while the volume slider moves
@@ -51,6 +55,10 @@ pub struct Pack {
     pub ui: BTreeMap<String, String>,
 }
 
+fn english_stop_phrase() -> String {
+    "Done Claude".into()
+}
+
 /// Every piece of text the dictation app shows, in English. `{…}` parts are
 /// placeholders that must stay as they are.
 pub const UI_TEXT: &[&str] = &[
@@ -60,6 +68,12 @@ pub const UI_TEXT: &[&str] = &[
     "Keys",
     "Press the keys",
     "Silence cutoff",
+    "Stop on silence",
+    "Stop phrase",
+    "End with \u{201c}{phrase}\u{201d}",
+    "Off: staying quiet never ends a dictation; only the keys or the stop phrase do.",
+    "Saying the phrase at the end of a dictation ends it and sends it, without the phrase.",
+    "The words that end a dictation. Click to change them.",
     "Mic sensitivity",
     "Microphone",
     "Audio output",
@@ -134,6 +148,12 @@ fn spanish() -> Pack {
         ("Keys", "Teclas"),
         ("Press the keys", "Pulsa las teclas"),
         ("Silence cutoff", "Pausa para terminar"),
+        ("Stop on silence", "Terminar al quedarme callado"),
+        ("Stop phrase", "Frase para terminar"),
+        ("End with \u{201c}{phrase}\u{201d}", "Terminar con \u{201c}{phrase}\u{201d}"),
+        ("Off: staying quiet never ends a dictation; only the keys or the stop phrase do.", "Apagado: el silencio nunca termina el dictado; solo las teclas o la frase para terminar."),
+        ("Saying the phrase at the end of a dictation ends it and sends it, without the phrase.", "Decir la frase al final del dictado lo termina y lo envía, sin la frase."),
+        ("The words that end a dictation. Click to change them.", "Las palabras que terminan un dictado. Haz clic para cambiarlas."),
         ("Mic sensitivity", "Sensibilidad del mic"),
         ("Microphone", "Micrófono"),
         ("Audio output", "Salida de audio"),
@@ -207,6 +227,7 @@ fn spanish() -> Pack {
             ("es-AR-ElenaNeural", "Elena"),
         ]),
         wake_phrase: "Oye Claude".into(),
+        stop_phrase: "Listo Claude".into(),
         sample_voice: "Hola, así sueno cuando te hablo.".into(),
         sample_volume: "Hola, este es el volumen de mi voz.".into(),
         left_on_screen: "Te dejé la respuesta en pantalla.".into(),
@@ -228,6 +249,7 @@ fn english() -> Pack {
             ("en-GB-SoniaNeural", "Sonia"),
         ]),
         wake_phrase: "Hey Claude".into(),
+        stop_phrase: "Done Claude".into(),
         sample_voice: "Hi, this is how I sound when I talk to you.".into(),
         sample_volume: "Hi, this is how loud my voice is.".into(),
         left_on_screen: "I left the answer on screen.".into(),
@@ -439,6 +461,11 @@ pub fn apply(code: &str) -> Result<Pack, String> {
     let stock = [old.wake_phrase.as_str(), "Oye Claude", "Hey Claude", ""];
     if stock.iter().any(|p| p.eq_ignore_ascii_case(phrase.trim())) {
         all.insert("wake_phrase".into(), json!(new.wake_phrase));
+    }
+    let stop = all.get("stop_phrase").and_then(Value::as_str).unwrap_or("").to_string();
+    let stock = [old.stop_phrase.as_str(), "Listo Claude", "Done Claude", ""];
+    if stock.iter().any(|p| p.eq_ignore_ascii_case(stop.trim())) {
+        all.insert("stop_phrase".into(), json!(new.stop_phrase));
     }
     write_json(&paths::settings_file(), &Value::Object(all)).map_err(|e| e.to_string())?;
     crate::sessions::reassign_voices(&new);
