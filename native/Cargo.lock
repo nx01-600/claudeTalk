@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "claudetalk"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "ct-core",
  "native-tls",
@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "claudetalk-dictation"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "ab_glyph",
  "cpal 0.18.2",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "ct-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "fancy-regex",
  "regex",
