@@ -316,13 +316,31 @@ const PAUSE_TAIL_MS: usize = 3000;
 /// polled every block (second hotkey tap, Esc); `on_pause` gets the last
 /// seconds at each pause after speech and returns true to end there;
 /// `on_level` gets 0..1 for the level bars.
+///
+/// `on_pause` (a Whisper pass, a few hundred ms) runs on its own thread so
+/// blocks and levels keep flowing meanwhile: run inline, it froze the bars
+/// at every pause. On a hit the recording is cut back to where it was asked.
 pub fn record_until_silence(
+    next_block: impl FnMut() -> Option<Vec<f32>>,
+    p: &RecordParams,
+    control: impl FnMut() -> Control,
+    on_pause: impl Fn(&[f32]) -> bool + Sync,
+    on_level: impl FnMut(f32),
+) -> Result<Vec<f32>, Cancelled> {
+    std::thread::scope(|s| record_loop(s, next_block, p, control, &on_pause, on_level))
+}
+
+fn record_loop<'s, F: Fn(&[f32]) -> bool + Sync>(
+    s: &'s std::thread::Scope<'s, '_>,
     mut next_block: impl FnMut() -> Option<Vec<f32>>,
     p: &RecordParams,
     mut control: impl FnMut() -> Control,
-    mut on_pause: impl FnMut(&[f32]) -> bool,
+    on_pause: &'s F,
     mut on_level: impl FnMut(f32),
 ) -> Result<Vec<f32>, Cancelled> {
+    // The stop-phrase check running: the recording's length when it was asked, and its answer.
+    let mut check: Option<(usize, std::thread::ScopedJoinHandle<'s, bool>)> = None;
+    let said_it = |c: (usize, std::thread::ScopedJoinHandle<'s, bool>)| c.1.join().unwrap_or(false).then_some(c.0);
     let mut pcm: Vec<f32> = Vec::new();
     let mut recent: std::collections::VecDeque<f32> = std::collections::VecDeque::new();
     let mut loud: Vec<f32> = Vec::new();
@@ -338,6 +356,12 @@ pub fn record_until_silence(
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
         if elapsed > MAX_RECORDING_S * 1000.0 {
             break;
+        }
+        if check.as_ref().is_some_and(|c| c.1.is_finished()) {
+            if let Some(len) = check.take().and_then(said_it) {
+                pcm.truncate(len);
+                break;
+            }
         }
         let Some(block) = next_block() else { break };
         let level = rms(&block);
@@ -370,16 +394,23 @@ pub fn record_until_silence(
         }
         if silence_ms >= PAUSE_CHECK_MS && unchecked_ms >= MIN_SPEECH_MS {
             unchecked_ms = 0;
-            let tail = pcm.len().saturating_sub(PAUSE_TAIL_MS * SAMPLE_RATE / 1000);
-            if on_pause(&pcm[tail..]) {
+            // The last pause's check, if still running (pauses are over a second apart): its answer first.
+            if let Some(len) = check.take().and_then(said_it) {
+                pcm.truncate(len);
                 break;
             }
+            let tail = pcm[pcm.len().saturating_sub(PAUSE_TAIL_MS * SAMPLE_RATE / 1000)..].to_vec();
+            check = Some((pcm.len(), s.spawn(move || on_pause(&tail))));
         }
         if let Some(t) = p.start_timeout_ms {
             if speech_ms < MIN_SPEECH_MS && elapsed > t {
                 return Err(Cancelled);
             }
         }
+    }
+    // Ended by the keys, the cap or the mic while a check ran: the phrase may still have been said.
+    if let Some(len) = check.take().and_then(said_it) {
+        pcm.truncate(len);
     }
     // Ended by the keys (or the cap) with nothing said: Whisper would make up text.
     if speech_ms < MIN_SPEECH_MS / 4 {
@@ -665,11 +696,11 @@ mod tests {
         blocks.extend((0..30).map(|_| 0.1));
         blocks.extend((0..400).map(|_| 0.005));
         let p = RecordParams { silence_hold_ms: 2000, silence_margin: 3.5, peak_ratio: 0.12, start_timeout_ms: None, stop_on_silence: false };
-        let mut pauses = 0;
+        let pauses = std::sync::atomic::AtomicUsize::new(0);
         let mut it = blocks.iter().map(|&l| vec![l; BLOCK]);
-        let pcm = record_until_silence(|| it.next(), &p, || Control::Go, |_| { pauses += 1; pauses == 2 }, |_| {}).ok().unwrap();
+        let pcm = record_until_silence(|| it.next(), &p, || Control::Go, |_| pauses.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1, |_| {}).ok().unwrap();
         // past the first pause and the 12 s of quiet, ended at the second pause
-        assert_eq!(pauses, 2);
+        assert_eq!(pauses.into_inner(), 2);
         let n = pcm.len() / BLOCK;
         assert!(n > 490 && n < 520, "stopped after {n} blocks");
         // with no phrase, only the keys end it
@@ -681,6 +712,27 @@ mod tests {
         let mut it = std::iter::repeat_with(|| vec![0.005f32; BLOCK]);
         let mut polls = 0;
         assert!(record_until_silence(|| it.next(), &p, || { polls += 1; if polls > 100 { Control::End } else { Control::Go } }, |_| false, |_| {}).is_err());
+    }
+
+    #[test]
+    fn bars_keep_moving_while_the_stop_phrase_is_checked() {
+        // 1 s of speech, then quiet; the check is slow and finds the phrase
+        let mut blocks: Vec<f32> = vec![0.005; 30];
+        blocks.extend((0..30).map(|_| 0.1));
+        blocks.extend((0..400).map(|_| 0.005));
+        let p = RecordParams { silence_hold_ms: 2000, silence_margin: 3.5, peak_ratio: 0.12, start_timeout_ms: None, stop_on_silence: false };
+        let mut it = blocks.iter().map(|&l| vec![l; BLOCK]);
+        let mut bars = 0;
+        let slow_hit = |_: &[f32]| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            true
+        };
+        let pcm = record_until_silence(|| it.next(), &p, || Control::Go, slow_hit, |_| bars += 1).ok().unwrap();
+        // cut back to the pause the phrase was heard at...
+        let n = pcm.len() / BLOCK;
+        assert!(n > 75 && n < 90, "stopped after {n} blocks");
+        // ...while the bars got every block read during the check
+        assert!(bars > n + 300, "{bars} levels for {n} blocks");
     }
 
     #[test]

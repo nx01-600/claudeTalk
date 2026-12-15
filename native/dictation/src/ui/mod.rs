@@ -946,25 +946,44 @@ mod perf {
     impl Drop for Timer {
         fn drop(&mut self) {
             let Some((name, t0)) = self.0 else { return };
-            let took = t0.elapsed();
-            STATS.with(|st| {
-                let mut st = st.borrow_mut();
-                let e = st.1.entry(name).or_insert((0, Duration::ZERO, Duration::ZERO));
-                e.0 += 1;
-                e.1 += took;
-                e.2 = e.2.max(took);
-                if st.0.elapsed() >= Duration::from_secs(2) {
-                    let line: Vec<String> = st
-                        .1
-                        .iter()
-                        .map(|(k, (n, sum, max))| format!("{k} {n}x avg {:.1} ms max {:.1} ms", sum.as_secs_f64() * 1000.0 / *n as f64, max.as_secs_f64() * 1000.0))
-                        .collect();
-                    println!("[perf] {}", line.join(" | "));
-                    st.1.clear();
-                    st.0 = Instant::now();
-                }
-            });
+            record(name, t0.elapsed());
         }
+    }
+
+    /// Time since the previous call: the gap between frames, which is what
+    /// the eye sees (a pause longer than 0.5 s is an idle spell, not counted).
+    pub fn gap(name: &'static str) {
+        thread_local!(static LAST: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) });
+        if !ON.with(|on| *on) {
+            return;
+        }
+        let now = Instant::now();
+        if let Some(prev) = LAST.with(|l| l.replace(Some(now))) {
+            let d = now - prev;
+            if d < Duration::from_millis(500) {
+                record(name, d);
+            }
+        }
+    }
+
+    fn record(name: &'static str, took: Duration) {
+        STATS.with(|st| {
+            let mut st = st.borrow_mut();
+            let e = st.1.entry(name).or_insert((0, Duration::ZERO, Duration::ZERO));
+            e.0 += 1;
+            e.1 += took;
+            e.2 = e.2.max(took);
+            if st.0.elapsed() >= Duration::from_secs(2) {
+                let line: Vec<String> = st
+                    .1
+                    .iter()
+                    .map(|(k, (n, sum, max))| format!("{k} {n}x avg {:.1} ms max {:.1} ms", sum.as_secs_f64() * 1000.0 / *n as f64, max.as_secs_f64() * 1000.0))
+                    .collect();
+                println!("[perf] {}", line.join(" | "));
+                st.1.clear();
+                st.0 = Instant::now();
+            }
+        });
     }
 }
 
@@ -1020,6 +1039,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             pacer::MSG_FRAME => {
                 pacer::taken();
+                perf::gap("gap");
                 with_app(|a| {
                     if a.frame_on {
                         a.frame();
