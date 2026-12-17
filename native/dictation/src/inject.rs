@@ -302,6 +302,7 @@ pub fn paste_back_into(text: &str, hwnd: HWND, press_enter: bool) -> bool {
         return false;
     }
     let ok = paste_if_focus_unchanged(text, hwnd, None, press_enter);
+    sleep(ENTER_DELAY); // the Enter must land before the focus moves away
     if !previous.is_null() && previous != hwnd && unsafe { IsWindow(previous) } != 0 {
         focus(previous);
     }

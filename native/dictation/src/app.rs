@@ -134,8 +134,9 @@ impl Shared {
         let paste_to = inject::PasteTo::parse(&self.config.lock().unwrap().str("paste_to"));
         // Started on the desktop or taskbar: nothing there takes text, so the
         // dictation goes to the last Claude session, like "Oye Claude"
-        // (unless the user wants the clipboard only).
-        let to_claude = woken || (paste_to != inject::PasteTo::Clipboard && inject::is_shell_surface(hwnd));
+        // (unless the user wants the clipboard or the window in front).
+        let to_claude = woken
+            || (matches!(paste_to, inject::PasteTo::Auto | inject::PasteTo::Start) && inject::is_shell_surface(hwnd));
         if to_claude && !woken {
             println!("[target] focus is on the desktop/taskbar; sending to the last Claude session");
         }
@@ -238,7 +239,9 @@ impl Shared {
                     PasteTo::Current => inject::paste_into_current(&text, auto_enter),
                     // a Claude tab: the console route, no focus change needed
                     PasteTo::Start if start_topic.is_some() => {
-                        inject::paste_into_window(&text, hwnd, start_topic.as_deref(), auto_enter, None)
+                        // the tracked pid finds the session even if Claude Code retitled it
+                        let pid = target.pid.filter(|_| target.hwnd == hwnd as isize && target.topic == start_topic);
+                        inject::paste_into_window(&text, hwnd, start_topic.as_deref(), auto_enter, pid)
                     }
                     PasteTo::Start => inject::paste_back_into(&text, hwnd, auto_enter),
                     PasteTo::Clipboard => {
