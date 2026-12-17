@@ -243,6 +243,71 @@ pub fn paste_if_focus_unchanged(text: &str, expected: HWND, topic: Option<&str>,
     sent == 4
 }
 
+/// Where a keyboard dictation's text goes (`paste_to`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PasteTo {
+    /// Into the window it started in if that is still in front, else only
+    /// the clipboard (the behavior before the setting existed).
+    Auto,
+    /// Into the window it started in, bringing it back if needed.
+    Start,
+    /// Into whatever window is in front when the text is ready.
+    Current,
+    /// Never pasted: only the clipboard.
+    Clipboard,
+}
+
+impl PasteTo {
+    pub fn parse(v: &str) -> Self {
+        match v {
+            "start" => Self::Start,
+            "current" => Self::Current,
+            "clipboard" => Self::Clipboard,
+            _ => Self::Auto,
+        }
+    }
+}
+
+/// claudeTalk's own windows (the gear panel) take no dictation.
+fn is_own(hwnd: HWND) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    pid == std::process::id()
+}
+
+/// `paste_to = current`: pastes into the window in front right now.
+pub fn paste_into_current(text: &str, press_enter: bool) -> bool {
+    let current = foreground();
+    if is_shell_surface(current) || is_own(current) {
+        println!("[diag] current window takes no text ({}); text left on the clipboard", describe(current));
+        set_clipboard(text);
+        return false;
+    }
+    paste_if_focus_unchanged(text, current, claude_topic(current).as_deref(), press_enter)
+}
+
+/// `paste_to = start` for a window that is not Claude Code: brings it back,
+/// pastes, and returns the focus to where the user is now.
+pub fn paste_back_into(text: &str, hwnd: HWND, press_enter: bool) -> bool {
+    if !set_clipboard(text) {
+        return false;
+    }
+    if hwnd.is_null() || unsafe { IsWindow(hwnd) } == 0 {
+        println!("[diag] the start window is gone; text left on the clipboard");
+        return false;
+    }
+    let previous = foreground();
+    if previous != hwnd && !focus(hwnd) {
+        println!("[diag] could not bring {} back to the front", describe(hwnd));
+        return false;
+    }
+    let ok = paste_if_focus_unchanged(text, hwnd, None, press_enter);
+    if !previous.is_null() && previous != hwnd && unsafe { IsWindow(previous) } != 0 {
+        focus(previous);
+    }
+    ok
+}
+
 /// `base` plus 1 ms per 8 characters (capped at 800 ms): the longer the text,
 /// the longer Claude Code needs before it takes an Enter as "submit".
 fn enter_delay(base: Duration, text: &str) -> Duration {
@@ -680,6 +745,16 @@ mod tests {
         assert_eq!(unique_topic(&s, "Claude Code"), None);
         assert_eq!(unique_topic(&s, "otro"), Some(3));
         assert_eq!(unique_topic(&s, "nada"), None);
+    }
+
+    #[test]
+    fn paste_to_values() {
+        assert_eq!(PasteTo::parse("start"), PasteTo::Start);
+        assert_eq!(PasteTo::parse("current"), PasteTo::Current);
+        assert_eq!(PasteTo::parse("clipboard"), PasteTo::Clipboard);
+        assert_eq!(PasteTo::parse("auto"), PasteTo::Auto);
+        assert_eq!(PasteTo::parse(""), PasteTo::Auto);
+        assert_eq!(PasteTo::parse("nonsense"), PasteTo::Auto);
     }
 
     #[test]

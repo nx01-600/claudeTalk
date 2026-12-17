@@ -59,6 +59,7 @@ NFD, and combining marks dropped.
 | output, salida, speakers, altavoces, parlantes | output_device | like mic, over the output devices |
 | sound, sonido | sound | bool |
 | enter, auto_enter, send | auto_enter | bool |
+| paste, paste_to, pegar | paste_to | `^auto` auto, `^(start\|inicial\|original)` start, `^(current\|actual)` current, `^(clip\|portapapeles\|copy\|copiar\|solo)` clipboard |
 | wake, wake_word, oye | wake_word | bool |
 | phrase, wake_phrase, frase | wake_phrase | whitespace collapsed, not empty, at most 40 chars |
 | silence_stop, stop_on_silence, corte | stop_on_silence | bool |
@@ -125,7 +126,7 @@ errors exit 1.
 - `hotkey [0x11,0x10,0x20]`, `silence_ms 2000`, `stop_on_silence true`, `sensitivity 50`
 - `stop_word true`, `stop_phrase` = the pack's (`"Listo Claude"`, `"Done Claude"`)
   (legacy low/medium/high = 25/50/75)
-- `sound true`, `auto_enter false`
+- `sound true`, `auto_enter false`, `paste_to "auto"`
 - `wake_word false`, `wake_phrase "Oye Claude"`, `speak_only_spoken false`
 - `glass 60`, `position "bottom"`, `remember_drag false`, `drag_pos null`, `show_in_capture false`
 - `language "es"`
@@ -390,3 +391,4 @@ Fragile details that must survive:
 - **v0.9.0 (hints):** both panels end with a hint area (`HINT_H` 40) that shows what the pointed row does (`panel::hint`, by setting key; default "Point at a setting to see what it does."). The hints are UI_TEXT entries. Spanish labels: "Efecto vidrio", "Pausa para terminar", "Hablar solo si dicto", "Botón para callar a Claude"; "System default" is "Predeterminado".
 - **v1.0.0 (stop modes):** `record_until_silence` takes `control` (Go / End / Cancel) and `on_pause`. A second hotkey tap is `End`: the recording stops and is transcribed and sent (before, it was discarded like Esc). With `stop_on_silence` off, silence never ends it (still `MAX_RECORDING_S`, and the wake start timeout). After >= 400 ms of speech, a 600 ms pause hands the last 3 s to `on_pause`, which transcribes it and ends the recording when `wake::strip_stop_phrase` finds `stop_phrase` (only with `stop_word` on) at the end (last N or N-1 words, 75 % similar). The phrase is stripped from the final text too. A recording with < 100 ms of speech returns Cancelled (keys tapped twice in silence). The wake listener ignores a burst that ends with the stop phrase. The mic channel holds 500 blocks (15 s, was 100) so a slow stop-phrase check drops no audio. Packs have `stop_phrase` (serde default ""); switching language swaps a stock stop phrase like the wake phrase.
 - **v1.0.1 (smooth bars):** `on_pause` runs on a scoped thread; the recording loop keeps reading blocks and posting levels while it transcribes (inline, it froze the pill's bars at every pause, then the backlog made them jump). On a hit the recording is truncated to its length when the check was asked, so the result matches the inline check. A new pause waits for a check still running; when the loop ends another way (keys, cap, mic) a running check is still awaited and honored. `CLAUDETALK_PERF` also logs `gap`, the time between animation frames.
+- **v1.0.2 (paste_to):** where a keyboard dictation goes. `auto` (default) is the old behavior: paste only if the start window (and tab) is still in front, else the clipboard. `start`: a Claude Code tab goes through `paste_into_window` (console first, no focus change); any other window is brought back with `focus`, pasted, and the focus returns to where the user is; a closed window means clipboard. `current`: pastes into the window in front when the text is ready (the desktop, taskbar or claudeTalk's own panel take nothing: clipboard). `clipboard`: never pastes; the pill shows the amber clipboard. The spoken mark follows the destination window. The wake phrase ignores the setting; a keyboard dictation started on the desktop still goes to the last Claude session, except with `clipboard`. Gear panel row "Paste in" (Auto / Start / Current / Copy).

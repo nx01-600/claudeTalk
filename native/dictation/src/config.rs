@@ -21,6 +21,7 @@ pub fn defaults() -> Map<String, Value> {
         "sensitivity": 50,
         "sound": true,
         "auto_enter": false,
+        "paste_to": "auto",
         "wake_word": false,
         "wake_phrase": pack.wake_phrase,
         "speak_only_spoken": false,

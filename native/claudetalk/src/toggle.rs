@@ -32,6 +32,7 @@ const HELP: &str = r#"Settings (set <setting> <value>):
   output       default | part of a speaker's name   (where Claude's voice and the chime play)
   sound        on | off   (chime when recording starts)
   enter        on | off   (press Enter after pasting = send the message)
+  paste        auto | start | current | clipboard   (keyboard dictation: auto = paste if still in the same window, else clipboard; start = the window where it began; current = the window in front; clipboard = never paste)
   wake         on | off   (start dictating by saying the wake phrase)
   phrase       any words, e.g. "Hey Jarvis"   (the wake phrase; each language has its default)
   spoken       on | off   (talk mode answers out loud only dictated messages)
@@ -236,6 +237,20 @@ pub fn resolve(name: &str, v: &str) -> Result<(&'static str, Value, String), Str
     }
     if is(&["enter", "auto_enter", "send"]) {
         return boolean("auto_enter", "send with Enter");
+    }
+    if is(&["paste", "paste_to", "pegar"]) {
+        let (val, what) = if p.starts_with("auto") {
+            ("auto", "paste only if still in the same window, else clipboard")
+        } else if p.starts_with("start") || p.starts_with("inicial") || p.starts_with("original") {
+            ("start", "paste into the window where the dictation started")
+        } else if p.starts_with("current") || p.starts_with("actual") {
+            ("current", "paste into the window in front")
+        } else if p.starts_with("clip") || p.starts_with("portapapeles") || p.starts_with("copy") || p.starts_with("copiar") || p.starts_with("solo") {
+            ("clipboard", "never paste, only copy to the clipboard")
+        } else {
+            return Err("paste is auto, start, current or clipboard.".into());
+        };
+        return Ok(("paste_to", json!(val), what.into()));
     }
     if is(&["wake", "wake_word", "oye"]) {
         return boolean("wake_word", "wake phrase");
@@ -507,6 +522,10 @@ mod tests {
         assert!(resolve("enter", "maybe").is_err());
         assert_eq!(val("frase", "  Hola   Jarvis "), json!("Hola Jarvis"));
         assert_eq!(val("posicion", "arriba"), json!("top"));
+        assert_eq!(val("pegar", "Portapapeles"), json!("clipboard"));
+        assert_eq!(val("paste", "start"), json!("start"));
+        assert_eq!(val("paste_to", "actual"), json!("current"));
+        assert!(resolve("paste", "x").is_err());
         assert_eq!(val("idioma", "auto"), json!("auto"));
         assert_eq!(language_code("inglés").as_deref(), Some("en"));
         assert_eq!(language_code("Français").as_deref(), Some("fr"));

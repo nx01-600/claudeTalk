@@ -4,7 +4,7 @@ members = ["ct-core", "claudetalk", "dictation"]
 default-members = ["ct-core", "claudetalk"]
 
 [workspace.package]
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 license = "MIT"
 

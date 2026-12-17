@@ -131,9 +131,11 @@ impl Shared {
     fn worker(self: Arc<Self>, woken: bool) {
         let hwnd = inject::foreground();
         let start_topic = inject::claude_topic(hwnd);
+        let paste_to = inject::PasteTo::parse(&self.config.lock().unwrap().str("paste_to"));
         // Started on the desktop or taskbar: nothing there takes text, so the
-        // dictation goes to the last Claude session, like "Oye Claude".
-        let to_claude = woken || inject::is_shell_surface(hwnd);
+        // dictation goes to the last Claude session, like "Oye Claude"
+        // (unless the user wants the clipboard only).
+        let to_claude = woken || (paste_to != inject::PasteTo::Clipboard && inject::is_shell_surface(hwnd));
         if to_claude && !woken {
             println!("[target] focus is on the desktop/taskbar; sending to the last Claude session");
         }
@@ -221,18 +223,41 @@ impl Shared {
             self.post(UiEvent::Stopped);
             println!("[empty] nothing to paste");
         } else {
+            use inject::PasteTo;
             let mut text = text;
-            if to_claude || inject::is_claude_window(hwnd) {
+            let dest = if paste_to == PasteTo::Current && !to_claude { inject::foreground() } else { hwnd };
+            if to_claude || inject::is_claude_window(dest) {
                 // tells Claude (and the talk hooks) this prompt was spoken
                 text = format!("{SPOKEN_MARK}{text}");
             }
             let ok = if to_claude {
                 inject::paste_into_window(&text, target.hwnd as HWND, target.topic.as_deref(), auto_enter, target.pid)
             } else {
-                inject::paste_if_focus_unchanged(&text, hwnd, start_topic.as_deref(), auto_enter)
+                match paste_to {
+                    PasteTo::Auto => inject::paste_if_focus_unchanged(&text, hwnd, start_topic.as_deref(), auto_enter),
+                    PasteTo::Current => inject::paste_into_current(&text, auto_enter),
+                    // a Claude tab: the console route, no focus change needed
+                    PasteTo::Start if start_topic.is_some() => {
+                        inject::paste_into_window(&text, hwnd, start_topic.as_deref(), auto_enter, None)
+                    }
+                    PasteTo::Start => inject::paste_back_into(&text, hwnd, auto_enter),
+                    PasteTo::Clipboard => {
+                        inject::set_clipboard(&text);
+                        false
+                    }
+                }
             };
             self.post(UiEvent::Finished(ok));
-            println!("{}", if ok { "[pasted]" } else { "[not pasted] text left in the clipboard (see [diag] above)" });
+            println!(
+                "{}",
+                if ok {
+                    "[pasted]"
+                } else if paste_to == PasteTo::Clipboard && !to_claude {
+                    "[copied] text left in the clipboard (paste_to = clipboard)"
+                } else {
+                    "[not pasted] text left in the clipboard (see [diag] above)"
+                }
+            );
         }
         self.done();
     }
