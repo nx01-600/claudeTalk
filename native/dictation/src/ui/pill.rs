@@ -85,7 +85,7 @@ pub struct Pill {
     drag_from: Option<((i32, i32), (i32, i32))>,
     pub dragging: bool,
     bg_raw: Option<Pixmap>,
-    bg: Option<Pixmap>,
+    bg: Option<glass::Backdrop>,
     bg_print: u64,
     bg_glass: i32,
 }
@@ -394,8 +394,7 @@ impl Pill {
         let morph = self.morph();
         let width = gfx::lerp(WIDTH, HEIGHT, morph);
         let rect = R::new(INSET + (WIDTH - width) / 2.0, top_y, width, HEIGHT);
-        // veil: the pill's tint
-        glass::paint_glass(&mut pm, rect, radius, self.bg.as_ref(), m, Some(gfx::black(m.tint_alpha())), s);
+        glass::paint_glass(&mut pm, rect, radius, self.bg.as_ref(), m, s);
         if self.phase == Phase::Done {
             if morph < 1.0 {
                 self.paint_bars(&mut pm, top_y, morph, ts);

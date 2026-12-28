@@ -256,7 +256,7 @@ pub struct Panel {
     pub closing: bool,
     anim: Option<Tween>,
     bg_raw: Option<Pixmap>,
-    bg: Option<Pixmap>,
+    bg: Option<glass::Backdrop>,
     bg_print: u64,
     bg_glass: i32,
 }
@@ -698,7 +698,7 @@ impl Panel {
         let (w, h) = self.phys_size();
         let mut pm = Pixmap::new(w, h).unwrap();
         let rect = R::new(INSET, INSET, PANEL_W, self.content_height());
-        glass::paint_glass(&mut pm, rect, PANEL_RADIUS, self.bg.as_ref(), m, None, s);
+        glass::paint_glass(&mut pm, rect, PANEL_RADIUS, self.bg.as_ref(), m, s);
         // from here on, relative to the glass
         let ts = Transform::from_scale(s, s).pre_translate(INSET, INSET);
         let (ox, oy) = (INSET * s, INSET * s);

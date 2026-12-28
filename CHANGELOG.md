@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — glass that bends the light
+
+- **Real refraction.** The rounded edge of the pill, the talking capsule and
+  the panels now shows the backdrop sharp and curved, with a thin color
+  fringe and a rim lit from the top left. The middle stays frosted, so bars
+  and text read as before. The "Glass" slider also sets how much it bends.
+- **Lighter.** The finished glass is kept until the backdrop or the shape
+  changes: a pill frame went from 2.8 to 0.7 ms.
+
 ## 1.0.0 — end a dictation your way: silence, the keys, or "Listo Claude"
 
 - **Stop phrase.** Say "Listo Claude" ("Done Claude" in English) at the end

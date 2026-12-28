@@ -101,7 +101,7 @@ pub struct TalkPill {
     shown_levels: [f32; BAR_COUNT],
     frame_n: u32,
     bg_raw: Option<Pixmap>,
-    bg: Option<Pixmap>,
+    bg: Option<glass::Backdrop>,
     bg_print: u64,
     bg_glass: i32,
 }
@@ -321,10 +321,7 @@ impl TalkPill {
         }
         self.bg_print = print;
         self.bg_glass = g;
-        let blurred = glass::glassify(raw, m);
-        let mut full = Pixmap::new(w, h).unwrap();
-        full.draw_pixmap(0, band_y as i32, blurred.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
-        self.bg = Some(full);
+        self.bg = Some(glass::glassify_band(raw, m, band_y, h));
         true
     }
 
@@ -499,7 +496,7 @@ impl TalkPill {
         let mut pm = Pixmap::new(w, h).unwrap();
         let ts = Transform::from_scale(s, s);
         let cap = self.cap_rect();
-        glass::paint_glass(&mut pm, cap, RADIUS, self.bg.as_ref(), m, Some(gfx::black(m.tint_alpha())), s);
+        glass::paint_glass(&mut pm, cap, RADIUS, self.bg.as_ref(), m, s);
         // hairline between the controls and the bars
         let sep_y = cap.y + (ROW_Y + BARS_Y) / 2.0 - 2.0;
         gfx::line(&mut pm, cap.x + 18.0, sep_y, cap.right() - 18.0, sep_y, white(22), 1.0, false, ts);
@@ -618,7 +615,7 @@ impl TalkPill {
         if h < 8.0 {
             return;
         }
-        glass::paint_glass(pm, rect, POP_W / 2.0, self.bg.as_ref(), m, Some(gfx::black(m.tint_alpha())), self.scale);
+        glass::paint_glass(pm, rect, POP_W / 2.0, self.bg.as_ref(), m, self.scale);
         if k < 0.9 {
             return;
         }
