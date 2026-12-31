@@ -33,10 +33,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: ilammy/msvc-dev-cmd@v1
       - uses: seanmiddleditch/gha-setup-ninja@v5
+      # Pinned, same as the local builds: with 1.4.370.0 ("latest" since
+      # 2026-12-15) whisper.cpp's set_rows_*_rte shaders go missing and the
+      # link fails with LNK2001. Try a newer one when whisper-rs is updated.
       - name: Vulkan SDK (LunarG installer, silent)
         shell: pwsh
         run: |
-          Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan_sdk.exe" -OutFile "$env:RUNNER_TEMP\vulkan_sdk.exe"
+          Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/1.4.357.0/windows/vulkan_sdk.exe" -OutFile "$env:RUNNER_TEMP\vulkan_sdk.exe"
           & "$env:RUNNER_TEMP\vulkan_sdk.exe" --root C:\VulkanSDK --accept-licenses --default-answer --confirm-command install | Out-Null
           if (-not (Test-Path C:\VulkanSDK\Include\vulkan\vulkan.h)) { throw "Vulkan SDK not installed" }
           "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
