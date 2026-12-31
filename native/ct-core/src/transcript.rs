@@ -2,6 +2,7 @@
 //! way the Stop hook needs it (native/SPEC.md §5).
 
 use serde_json::Value;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -56,20 +57,51 @@ fn prompt_text(content: Option<&Value>) -> String {
     }
 }
 
+/// Only the last turn matters, and a long session's transcript is tens of MB:
+/// read its end, and more of it only while the turn's prompt isn't in there.
 pub fn read_turn(transcript: &Path) -> Turn {
-    let raw = std::fs::read(transcript).unwrap_or_default();
-    read_turn_str(&String::from_utf8_lossy(&raw))
+    read_turn_from_end(transcript, 256 * 1024)
+}
+
+fn read_turn_from_end(transcript: &Path, mut window: u64) -> Turn {
+    loop {
+        let (raw, whole) = tail(transcript, window).unwrap_or((Vec::new(), true));
+        // A window that starts mid-line also starts with half a line.
+        let skip = if whole { 0 } else { raw.iter().position(|&b| b == b'\n').map_or(raw.len(), |i| i + 1) };
+        let (turn, found) = parse_turn(&String::from_utf8_lossy(&raw[skip..]));
+        if found || whole {
+            return turn;
+        }
+        window *= 8;
+    }
+}
+
+/// The last `window` bytes of the file, and whether that is all of it.
+fn tail(path: &Path, window: u64) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut f = std::fs::File::open(path)?;
+    let start = f.metadata()?.len().saturating_sub(window);
+    f.seek(SeekFrom::Start(start))?;
+    let mut raw = Vec::new();
+    f.read_to_end(&mut raw)?;
+    Ok((raw, start == 0))
 }
 
 pub fn read_turn_str(raw: &str) -> Turn {
+    parse_turn(raw).0
+}
+
+/// The turn, and whether the prompt that started it is in `raw`.
+fn parse_turn(raw: &str) -> (Turn, bool) {
     let mut turn: Vec<Value> = Vec::new();
     let mut prompt: Option<Value> = None;
+    let mut found = false;
     for line in raw.lines().rev() {
         if line.trim().is_empty() {
             continue;
         }
         let Ok(obj) = serde_json::from_str::<Value>(line) else { continue };
         if is_prompt(&obj) {
+            found = true;
             prompt = obj.get("message").and_then(|m| m.get("content")).cloned();
             break;
         }
@@ -107,7 +139,7 @@ pub fn read_turn_str(raw: &str) -> Turn {
             }
         }
     }
-    info
+    (info, found)
 }
 
 #[cfg(test)]
@@ -146,6 +178,19 @@ mod tests {
         let r = read_turn_str(&t);
         assert!(r.spoke && r.work_after_say && r.spoken);
         assert_eq!(r.text_after, "Listo\n");
+    }
+
+    #[test]
+    fn reading_from_the_end_matches_reading_it_all() {
+        let t = user("viejo") + &asst(json!([{"type":"text","text":"no"}])) + &user("\u{1F399} hola \u{f1}") + &asst(json!([say()])) + &asst(json!([{"type":"text","text":"fin \u{f1}"}]));
+        let file = std::env::temp_dir().join(format!("ct-tail-{}.jsonl", std::process::id()));
+        std::fs::write(&file, &t).unwrap();
+        // every window size, including ones that cut a line or a character in half
+        for window in 1..=t.len() as u64 + 1 {
+            assert_eq!(read_turn_from_end(&file, window), read_turn_str(&t), "{window}");
+        }
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(read_turn(&file), Turn::default());
     }
 
     #[test]
