@@ -9,14 +9,12 @@
   quiet, and more often in noise.
 - **Less video memory.** Whisper's working buffers are freed after a minute
   without speech.
-
 - **Real refraction.** The rounded edge of the pill, the talking capsule and
   the panels now shows the backdrop sharp and curved, with a thin color
   fringe and a rim lit from the top left. The middle stays frosted, so bars
   and text read as before. The "Glass" slider also sets how much it bends.
 - **Lighter.** The finished glass is kept until the backdrop or the shape
   changes: a pill frame went from 2.8 to 0.7 ms.
-
 - **Lighter in the background too.** The dictation app no longer lists every
   process on the PC every few seconds, the open mic costs less to resample,
   and the end-of-turn hook reads only the end of a long conversation.

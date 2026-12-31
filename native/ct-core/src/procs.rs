@@ -82,8 +82,9 @@ impl Snapshot {
     }
 }
 
-/// One process, without listing them all. None when Windows won't say (access
-/// denied): the list still names those.
+/// One process, without listing them all. None when the list must decide:
+/// access denied, or another name. Claude Code updates itself by renaming the
+/// running claude.exe, and this sees the new name; the list keeps the old one.
 fn query_is_claude(pid: u32) -> Option<bool> {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
@@ -100,10 +101,8 @@ fn query_is_claude(pid: u32) -> Option<bool> {
         if exited {
             return Some(false);
         }
-        named.then(|| {
-            let path = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
-            path.rsplit('\\').next() == Some("claude.exe")
-        })
+        let path = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
+        (named && path.ends_with("\\claude.exe")).then_some(true)
     }
 }
 
@@ -200,7 +199,7 @@ mod tests {
     #[test]
     fn one_pid_query_matches_the_list() {
         let me = std::process::id();
-        assert_eq!(query_is_claude(me), Some(false));
+        assert_eq!(query_is_claude(me), None);
         assert_eq!(query_is_claude(u32::MAX - 3), Some(false));
         for (&pid, p) in Snapshot::take().procs() {
             if let Some(answer) = query_is_claude(pid) {
