@@ -265,6 +265,11 @@ pub fn update_talk_flag(snap: &Snapshot) {
 pub fn set_talk_flag(on: bool) {
     let path = paths::talk_flag();
     if on {
+        // Refreshed every 5 s and on every prompt: rewriting it was a disk
+        // write (and an antivirus scan, ~4 ms) each time.
+        if path.exists() {
+            return;
+        }
         let _ = std::fs::create_dir_all(paths::state_dir());
         let _ = std::fs::write(path, format!("{}\r\n", now_iso()));
     } else {

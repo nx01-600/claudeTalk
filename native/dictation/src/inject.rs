@@ -494,7 +494,7 @@ static CONSOLE_LOCK: Mutex<()> = Mutex::new(());
 /// Every claude.exe except the Claude desktop app (under WindowsApps).
 fn claude_code_pids() -> Vec<u32> {
     let snap = ct_core::procs::Snapshot::take();
-    snap.0
+    snap.procs()
         .iter()
         .filter(|(_, p)| p.exe == "claude.exe")
         .map(|(&pid, _)| pid)

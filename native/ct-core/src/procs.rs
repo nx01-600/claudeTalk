@@ -1,12 +1,17 @@
 //! Process lookups with Toolhelp snapshots instead of WMI: v0.5 paid about a
 //! second of `Get-CimInstance` per hook for this.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
-use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, INVALID_HANDLE_VALUE, STILL_ACTIVE,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows_sys::Win32::System::Threading::{
+    GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 #[derive(Clone, Debug)]
 pub struct Proc {
@@ -15,16 +20,27 @@ pub struct Proc {
     pub exe: String,
 }
 
-/// Every process running right now, by PID.
-pub struct Snapshot(pub HashMap<u32, Proc>);
+/// Every process running, by PID. The list is only built when something needs
+/// it (`procs`, `claude_ancestor`): it costs ~20 ms, and asking whether a few
+/// known PIDs are claude.exe, which the daemon does all day, costs
+/// microseconds one by one.
+pub struct Snapshot(OnceCell<HashMap<u32, Proc>>);
 
 impl Snapshot {
     pub fn take() -> Self {
+        Self(OnceCell::new())
+    }
+
+    pub fn procs(&self) -> &HashMap<u32, Proc> {
+        self.0.get_or_init(Self::list)
+    }
+
+    fn list() -> HashMap<u32, Proc> {
         let mut map = HashMap::new();
         unsafe {
             let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if snap == INVALID_HANDLE_VALUE {
-                return Self(map);
+                return map;
             }
             let mut e: PROCESSENTRY32W = std::mem::zeroed();
             e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
@@ -37,18 +53,23 @@ impl Snapshot {
             }
             CloseHandle(snap);
         }
-        Self(map)
+        map
     }
 
     pub fn is_claude(&self, pid: u32) -> bool {
-        self.0.get(&pid).is_some_and(|p| p.exe == "claude.exe")
+        if self.0.get().is_none() {
+            if let Some(answer) = query_is_claude(pid) {
+                return answer;
+            }
+        }
+        self.procs().get(&pid).is_some_and(|p| p.exe == "claude.exe")
     }
 
     /// First claude.exe above `pid`, at most 12 steps up (as in v0.5).
     pub fn claude_ancestor(&self, pid: u32) -> Option<u32> {
         let mut current = pid;
         for _ in 0..12 {
-            let parent = self.0.get(&current)?.parent;
+            let parent = self.procs().get(&current)?.parent;
             if parent == 0 || parent == current {
                 return None;
             }
@@ -58,6 +79,31 @@ impl Snapshot {
             current = parent;
         }
         None
+    }
+}
+
+/// One process, without listing them all. None when Windows won't say (access
+/// denied): the list still names those.
+fn query_is_claude(pid: u32) -> Option<bool> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            // no such PID
+            return (GetLastError() == ERROR_INVALID_PARAMETER).then_some(false);
+        }
+        let mut code = 0u32;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let exited = GetExitCodeProcess(h, &mut code) != 0 && code != STILL_ACTIVE as u32;
+        let named = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) != 0;
+        CloseHandle(h);
+        if exited {
+            return Some(false);
+        }
+        named.then(|| {
+            let path = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
+            path.rsplit('\\').next() == Some("claude.exe")
+        })
     }
 }
 
@@ -148,7 +194,20 @@ mod tests {
     #[test]
     fn snapshot_has_self() {
         let s = Snapshot::take();
-        assert!(s.0.contains_key(&std::process::id()));
+        assert!(s.procs().contains_key(&std::process::id()));
+    }
+
+    #[test]
+    fn one_pid_query_matches_the_list() {
+        let me = std::process::id();
+        assert_eq!(query_is_claude(me), Some(false));
+        assert_eq!(query_is_claude(u32::MAX - 3), Some(false));
+        for (&pid, p) in Snapshot::take().procs() {
+            if let Some(answer) = query_is_claude(pid) {
+                // a process may have ended since the list was taken
+                assert!(answer == (p.exe == "claude.exe") || !answer, "{pid} {}", p.exe);
+            }
+        }
     }
 }
 

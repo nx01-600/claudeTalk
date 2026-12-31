@@ -356,7 +356,7 @@ fn live_sessions(snap: &ct_core::procs::Snapshot) -> Vec<u32> {
 /// Interactive claude.exe processes running now, by command line (only
 /// asked when sessions.txt says none are left).
 fn interactive_claude_pids(snap: &ct_core::procs::Snapshot) -> Vec<u32> {
-    snap.0
+    snap.procs()
         .iter()
         .filter(|(_, p)| p.exe == "claude.exe")
         .map(|(&pid, _)| pid)
