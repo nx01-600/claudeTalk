@@ -39,6 +39,8 @@ pub struct Cancelled;
 pub struct Mic {
     /// The `input_device` and `noise_suppression` settings it was opened with.
     opened_with: (String, bool),
+    /// dictation.json's date when those were last read.
+    settings_date: std::cell::Cell<Option<std::time::SystemTime>>,
     _stream: cpal::Stream,
     blocks: Receiver<Vec<f32>>,
 }
@@ -46,6 +48,7 @@ pub struct Mic {
 impl Mic {
     pub fn open() -> Result<Self, String> {
         let host = cpal::default_host();
+        let date = settings_date();
         let (wanted, denoise) = mic_settings();
         // The picked mic, or the default one when it is unplugged.
         let picked = if wanted.is_empty() {
@@ -96,12 +99,23 @@ impl Mic {
         }
         .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok(Self { opened_with: (wanted, denoise), _stream: stream, blocks: rx })
+        Ok(Self {
+            opened_with: (wanted, denoise),
+            settings_date: std::cell::Cell::new(date),
+            _stream: stream,
+            blocks: rx,
+        })
     }
 
     /// True when the gear panel changed the mic or the noise suppression
     /// since this one was opened (the wake listener then reopens it).
     pub fn stale(&self) -> bool {
+        // Asked ~7 times a second: a date check, not a read and parse.
+        let date = settings_date();
+        if date == self.settings_date.get() {
+            return false;
+        }
+        self.settings_date.set(date);
         mic_settings() != self.opened_with
     }
 
@@ -112,6 +126,10 @@ impl Mic {
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
         }
     }
+}
+
+fn settings_date() -> Option<std::time::SystemTime> {
+    std::fs::metadata(ct_core::paths::settings_file()).and_then(|m| m.modified()).ok()
 }
 
 fn mic_settings() -> (String, bool) {
@@ -251,7 +269,7 @@ impl Resampler {
             let first = base as isize - k;
             let acc: f32 = if first >= 0 {
                 let src = &self.hist[first as usize..first as usize + width];
-                src.iter().zip(row).map(|(a, b)| a * b).sum()
+                dot(src, row)
             } else {
                 (0..width).filter(|&j| first + j as isize >= 0).map(|j| self.hist[(first + j as isize) as usize] * row[j]).sum()
             };
@@ -265,6 +283,20 @@ impl Resampler {
             self.pos -= keep_from as f64;
         }
     }
+}
+
+/// Dot product in 8 lanes, which the compiler turns into SIMD; a plain
+/// `sum()` of floats must add one by one, in order.
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let (a8, b8) = (a.chunks_exact(8), b.chunks_exact(8));
+    let tail: f32 = a8.remainder().iter().zip(b8.remainder()).map(|(x, y)| x * y).sum();
+    let mut lanes = [0.0f32; 8];
+    for (x, y) in a8.zip(b8) {
+        for i in 0..8 {
+            lanes[i] += x[i] * y[i];
+        }
+    }
+    lanes.iter().sum::<f32>() + tail
 }
 
 pub fn rms(block: &[f32]) -> f32 {
@@ -475,6 +507,16 @@ pub fn sensitivity(value: f64) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dot_matches_a_plain_sum() {
+        let a: Vec<f32> = (0..195).map(|i| (i as f32 * 0.37).sin()).collect();
+        let b: Vec<f32> = (0..195).map(|i| (i as f32 * 0.11).cos()).collect();
+        for n in [0, 7, 8, 67, 195] {
+            let plain: f32 = a[..n].iter().zip(&b[..n]).map(|(x, y)| x * y).sum();
+            assert!((dot(&a[..n], &b[..n]) - plain).abs() < 1e-4, "{n}");
+        }
+    }
 
     #[test]
     fn percentile_like_numpy() {
