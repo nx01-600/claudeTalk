@@ -17,6 +17,10 @@
 - **Lighter.** The finished glass is kept until the backdrop or the shape
   changes: a pill frame went from 2.8 to 0.7 ms.
 
+- **Lighter in the background too.** The dictation app no longer lists every
+  process on the PC every few seconds, the open mic costs less to resample,
+  and the end-of-turn hook reads only the end of a long conversation.
+
 ## 1.0.0 — end a dictation your way: silence, the keys, or "Listo Claude"
 
 - **Stop phrase.** Say "Listo Claude" ("Done Claude" in English) at the end
