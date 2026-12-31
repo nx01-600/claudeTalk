@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — a wake phrase that leaves the GPU alone, and glass that bends the light
+## 1.1.0 — a wake phrase that leaves the GPU alone, and glass that bends the light
 
 - **"Oye Claude" uses about an eighth of the GPU.** Somebody talking nonstop
   near the mic (a voice call, a game with friends) kept Whisper busy: 343 ms

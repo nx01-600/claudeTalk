@@ -42,7 +42,7 @@ It works in any language: Spanish and English are built in, and Claude writes th
 |---|---|
 | **Voice dictation** | A tap of `Ctrl + Shift + Space` (configurable) starts recording. It ends after 2 s of silence, with another tap, or when you say **the stop phrase** ("Listo Claude" / "Done Claude", yours to change), and is sent without that phrase. Each way to end it can be switched off: turn off **Stop on silence** and only the keys or the phrase end it, however long you pause. `Esc` cancels, and that Escape never reaches Claude. |
 | **Smart paste** | You choose where a dictation started with the keys goes (**Paste in** in the gear panel): **Auto** (default) pastes into the window that had focus when recording started, and if you switched windows it doesn't paste anywhere else; **Start** always pastes into that first window, bringing it back for a moment (or typing straight into its Claude Code session); **Current** pastes into whatever window is in front when the text is ready; **Copy** never pastes, it only copies. If the focus was on the desktop or the taskbar (nothing there takes text), it goes to your last Claude Code session instead, like "Oye Claude". The text **always** ends up on the clipboard too. |
-| **Liquid glass overlay** | Floating pill made of live glass: what is behind it shows through blurred and in color, with edge refraction and a specular rim. Live volume bars and a settings gear. Never steals focus. |
+| **Liquid glass overlay** | Floating pill made of live glass: what is behind it shows through frosted and in color, and the rounded edge bends the light like a real slab, with a thin color fringe and a lit rim. Live volume bars and a settings gear. Never steals focus. |
 | **Send confirmation** | The pill stays up while it transcribes, then compacts into a glass circle: green check when the text was pasted, amber clipboard icon when it was only left on the clipboard (e.g. you switched windows). |
 | **"Oye Claude" (hands-free)** | With talk mode on, say "Oye Claude" (or **your own wake phrase**, set in the gear) and dictate. Only dictations you start by voice work this way; the keyboard shortcut always writes into the window you had in front. The text goes to your last Claude Code session (right terminal tab included) from any app, games in borderless windows included, and is sent. It is typed straight into that session's console, so it works with any terminal (Warp, Windows Terminal, PowerShell) and your focus never moves. |
 | **Spoken vs typed** | Dictations sent to Claude start with 🎙️, so Claude knows they were spoken and reads past transcription slips. With **Speak only when I talk** on, a typed message gets a silent text answer while talk mode stays on. |
@@ -179,9 +179,9 @@ Measured on a laptop with an RTX 5070 Ti Laptop GPU (12 GB) and a 24-thread CPU,
 
 | Resource | Idle, model not loaded | Idle, model loaded | While dictating |
 |---|---|---|---|
-| **VRAM** | 0 | about **0.85 GB** | the same, plus a short spike while Whisper decodes |
+| **VRAM** | 0 | about **0.85 GB** | about **1.15 GB**, until a minute after the last speech |
 | **RAM** | about **13 MB** working set | about **100 MB** | about the same |
-| **CPU** | about **0.4 % of one core**: watching which window is in front, the config file and the Claude sessions | the same | Whisper runs on the GPU: about 0.25 s for a 4-second sentence |
+| **CPU** | about **0.35 % of one core**: watching which window is in front, the config file and the Claude sessions | the same | Whisper runs on the GPU: about 0.25 s for a 4-second sentence |
 
 The Python daemon of v0.5 used about 275 MB of RAM, 2.1 GB of VRAM and 4-5 % of a core at rest, plus a 2.9 GB virtual environment on disk.
 
