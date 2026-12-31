@@ -68,7 +68,7 @@ fn process_alive(pid: u32) -> bool {
 ///   after `stranded_polls` polls in a row (queue::add starts one by
 ///   itself; this is only the safety net).
 ///   Returns the updated count of polls with a stranded queue.
-pub fn heal_speaker(stranded_polls: u32) -> u32 {
+pub fn heal_speaker(stranded_polls: u32, pending: &[std::path::PathBuf]) -> u32 {
     let pid_file = ct_core::paths::player_pid_file();
     if let Ok(text) = std::fs::read_to_string(&pid_file) {
         if let Ok(pid) = text.trim().parse::<u32>() {
@@ -84,7 +84,7 @@ pub fn heal_speaker(stranded_polls: u32) -> u32 {
             }
         }
     }
-    if ct_core::queue::pending().is_empty() || speaking() {
+    if pending.is_empty() || speaking() {
         return 0;
     }
     let free = ct_core::lock::NamedMutex::new(ct_core::queue::SPEAKER_MUTEX).is_some_and(|m| m.acquire(0).is_some());

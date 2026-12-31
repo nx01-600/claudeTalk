@@ -312,12 +312,13 @@ impl App {
     /// plays (or is about to), hides it once Claude has been quiet a moment.
     fn poll_talk(&mut self) {
         self.test_trigger();
-        self.stranded = crate::signals::heal_speaker(self.stranded);
-        let talking = self.cfg_bool("speaking_indicator") && crate::wake::claude_is_talking();
+        // One scan of the queue folder per poll, shared by all that follows.
+        let pending = ct_core::queue::pending();
+        self.stranded = crate::signals::heal_speaker(self.stranded, &pending);
+        let talking = self.cfg_bool("speaking_indicator") && (crate::signals::speaking() || !pending.is_empty());
         if talking || self.talk.win.visible {
             // The phrase playing is still the first file in the queue; the
             // rest wait. Answers from another session get their own color.
-            let pending = ct_core::queue::pending();
             self.talk.queued = pending.len().saturating_sub(1);
             let playing = std::fs::read_to_string(ct_core::paths::player_session_file()).unwrap_or_default();
             let playing = playing.lines().next().unwrap_or("").trim().to_string();
