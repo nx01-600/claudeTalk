@@ -89,6 +89,12 @@ impl Shared {
         (l != "auto").then_some(l)
     }
 
+    /// The language the wake and stop phrases are said in: claudeTalk's own
+    /// when dictations detect theirs (detecting it doubles the GPU work).
+    pub fn phrase_language(&self) -> String {
+        self.language().unwrap_or_else(|| ct_core::lang::cached().code.clone())
+    }
+
     /// Chord tap: the first starts, a second one ends the recording and sends it.
     pub fn on_press(self: &Arc<Self>) {
         if self.busy.swap(true, Ordering::SeqCst) {
@@ -181,7 +187,7 @@ impl Shared {
             if stop_phrase.trim().is_empty() {
                 return false;
             }
-            let heard = self.transcriber.transcribe(tail, self.language().as_deref(), "").unwrap_or_default();
+            let heard = self.transcriber.transcribe(tail, Some(&self.phrase_language()), "").unwrap_or_default();
             let hit = wake::strip_stop_phrase(&heard, &stop_phrase).is_some();
             if hit {
                 println!("[recording] stop phrase heard");

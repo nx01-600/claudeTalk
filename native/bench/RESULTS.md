@@ -40,3 +40,29 @@ the daemon does with noise suppression on. Same model and corpus:
 WER 5.44 % (13/239) without, **5.02 % (12/239)** with it. No regression.
 On the author's laptop mic array, room noise (fans) went from median RMS
 0.006 to 0.00003 (`audio::tests::live_denoise_levels`).
+
+## The wake phrase's GPU use, 2026-12-31
+
+`corpus/wake.py` builds 18 minutes of Spanish speech with 24 Edge voices and
+120 "Oye Claude": alone, followed by an order, after a pause, in the middle of
+talk, and over a voice call 12 dB below. The bursts are cut by the listener's
+own code; GPU time is the process's `GPU Engine` counter.
+
+| Per burst (2 s of speech on average) | GPU | Share of the GPU while talking nonstop | Caught | Caught, with noise |
+|---|---|---|---|---|
+| v1.0.2: 30 s window, language detected | 343 ms | 16 % | 102/120 | 88/120 (with flash attention) |
+| fixed language | 172 ms | 8 % | | |
+| + flash attention | 86 ms | 4 % | | |
+| **+ 10 s window (`audio_ctx` 512)** | **36-49 ms** | **2 %** | **104-105/120** | **101/120** |
+| `audio_ctx` 768 | 63 ms | 3 % | 108/120 | 102/120 |
+| `audio_ctx` 384 | 45 ms | 2 % | 87/120 | |
+
+No false wakes with 512 or 768 in all 472 bursts. Reusing the Whisper state
+saves another 0.2 s per burst outside the GPU. Flash attention leaves
+dictation as accurate as it was: WER 5.86 % (14/239) against 5.44 % (13/239)
+on the 20 sentences, and 5.86 % against 6.28 % on all of them as one file.
+
+```
+python corpus/wake.py OUT        (edge-tts, PyAV, numpy)
+WAKE_CORPUS=OUT cargo test --release -p claudetalk-dictation wake_bench -- --ignored --nocapture
+```

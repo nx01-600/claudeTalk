@@ -2,22 +2,26 @@
 //! with Vulkan, unloaded after 30 idle minutes (voice-input/stt.py). See
 //! native/bench/RESULTS.md for why this model and backend.
 //!
-//! The Silero VAD model does two jobs: it trims silence before Whisper,
-//! like faster-whisper's vad_filter did (fewer hallucinations on quiet
-//! audio), and it tells the wake listener whether a burst of sound is a
-//! voice at all before the GPU sees it.
+//! The Silero VAD model tells the wake listener whether a burst of sound is
+//! a voice at all before the GPU sees it.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use whisper_rs::{
-    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperVadContext,
-    WhisperVadContextParams, WhisperVadParams,
+    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState, WhisperVadContext,
+    WhisperVadContextParams,
 };
 
 pub const WHISPER_FILE: &str = "ggml-large-v3-turbo-q8_0.bin";
 pub const VAD_FILE: &str = "ggml-silero-v6.2.0.bin";
 const IDLE_UNLOAD: Duration = Duration::from_secs(1800);
+/// The working buffers (~300 MB of video memory) go sooner: making them again
+/// takes ~0.2 s, too slow for every burst the wake listener checks.
+const IDLE_STATE: Duration = Duration::from_secs(60);
+/// Encoder window of `hear`, in 20 ms steps: 10 s instead of Whisper's 30 s,
+/// half the GPU time. Under 512 the model starts repeating itself.
+const SHORT_CTX: i32 = 512;
 
 pub fn models_dir() -> PathBuf {
     ct_core::paths::local_dir().join("models")
@@ -60,7 +64,10 @@ fn pick_gpu() -> i32 {
 
 struct Loaded {
     ctx: WhisperContext,
-    vad_path: Option<String>,
+    state: Option<WhisperState>,
+    /// The state last ran with SHORT_CTX. whisper.cpp would detect the
+    /// language of the next audio with that window too.
+    short: bool,
 }
 
 struct Inner {
@@ -85,6 +92,10 @@ impl Transcriber {
             if g.model.is_some() && g.last_use.elapsed() > IDLE_UNLOAD {
                 g.model = None;
                 println!("[model] unloaded");
+            } else if g.last_use.elapsed() > IDLE_STATE {
+                if let Some(m) = g.model.as_mut() {
+                    m.state = None;
+                }
             }
         });
         t
@@ -104,6 +115,7 @@ impl Transcriber {
             let mut p = WhisperContextParameters::default();
             p.use_gpu(gpu);
             p.gpu_device(device);
+            p.flash_attn(true); // same accuracy, about half the GPU time, less memory
             WhisperContext::new_with_params(&path, p)
         };
         let ctx = match (!g.gpu_failed).then(|| load(true)) {
@@ -115,8 +127,7 @@ impl Transcriber {
                 load(false).map_err(|e| e.to_string())?
             }
         };
-        let vad = models_dir().join(VAD_FILE);
-        g.model = Some(Loaded { ctx, vad_path: vad.exists().then(|| vad.to_string_lossy().into_owned()) });
+        g.model = Some(Loaded { ctx, state: None, short: false });
         println!("[model] loaded");
         Ok(())
     }
@@ -127,14 +138,31 @@ impl Transcriber {
         let _ = self.transcribe(&vec![0.0; 16_000], Some("es"), "");
     }
 
-    /// `language` None = detect. An empty prompt skips the vocabulary hint
-    /// (the wake check: a prompt that says "Claude" nudges Whisper into it).
+    /// `language` None = detect, which costs a second full encoder pass.
     pub fn transcribe(&self, pcm: &[f32], language: Option<&str>, prompt: &str) -> Result<String, String> {
+        self.run(pcm, language, prompt, false)
+    }
+
+    /// A few seconds of audio (10 at most), to look for a phrase in it, for
+    /// a quarter of the GPU time of `transcribe` with detection. No prompt: one
+    /// that says "Claude" nudges Whisper into it.
+    pub fn hear(&self, pcm: &[f32], language: &str) -> Result<String, String> {
+        self.run(pcm, Some(language), "", true)
+    }
+
+    fn run(&self, pcm: &[f32], language: Option<&str>, prompt: &str, short: bool) -> Result<String, String> {
         let mut g = self.0.lock().unwrap();
         Self::ensure_loaded(&mut g)?;
         g.last_use = Instant::now();
-        let loaded = g.model.as_ref().unwrap();
-        let mut state = loaded.ctx.create_state().map_err(|e| e.to_string())?;
+        let loaded = g.model.as_mut().unwrap();
+        if loaded.short && language.is_none() {
+            loaded.state = None;
+        }
+        if loaded.state.is_none() {
+            loaded.state = Some(loaded.ctx.create_state().map_err(|e| e.to_string())?);
+        }
+        loaded.short = short;
+        let state = loaded.state.as_mut().unwrap();
         let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         p.set_language(Some(language.unwrap_or("auto")));
         if !prompt.is_empty() {
@@ -146,12 +174,13 @@ impl Transcriber {
         p.set_print_timestamps(false);
         p.set_no_context(true);
         p.set_suppress_blank(true);
-        if let Some(vad) = &loaded.vad_path {
-            p.set_vad_model_path(Some(vad));
-            p.enable_vad(true);
-            p.set_vad_params(WhisperVadParams::default());
+        if short {
+            p.set_audio_ctx(SHORT_CTX);
         }
-        state.full(p, pcm).map_err(|e| e.to_string())?;
+        if let Err(e) = state.full(p, pcm) {
+            loaded.state = None; // may be left half done (GPU lost, out of memory)
+            return Err(e.to_string());
+        }
         let mut text = String::new();
         for seg in state.as_iter() {
             text.push_str(&seg.to_string());

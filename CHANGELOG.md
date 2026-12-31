@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased — glass that bends the light
+## Unreleased — a wake phrase that leaves the GPU alone, and glass that bends the light
+
+- **"Oye Claude" uses about an eighth of the GPU.** Somebody talking nonstop
+  near the mic (a voice call, a game with friends) kept Whisper busy: 343 ms
+  of GPU per burst of speech, now about 45 ms, or 2 % of the GPU instead of
+  16 % on an RTX 5070 Ti Laptop. It catches the phrase as often as before in
+  quiet, and more often in noise.
+- **Less video memory.** Whisper's working buffers are freed after a minute
+  without speech.
 
 - **Real refraction.** The rounded edge of the pill, the talking capsule and
   the panels now shows the backdrop sharp and curved, with a thin color

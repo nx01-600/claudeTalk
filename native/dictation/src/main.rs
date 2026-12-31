@@ -140,10 +140,7 @@ fn main() {
             should_listen: Box::new(move || s1.config.lock().unwrap().bool("wake_word") && ct_core::paths::talk_flag().exists()),
             is_busy: Box::new(move || s2.busy()),
             margin: Box::new(move || audio::sensitivity(s3.config.lock().unwrap().f64("sensitivity", 50.0)).0),
-            language: Box::new(move || {
-                let l = s4.config.lock().unwrap().str("language");
-                (l != "auto").then_some(l)
-            }),
+            language: Box::new(move || s4.phrase_language()),
             phrase: Box::new(move || s5.config.lock().unwrap().str("wake_phrase")),
             stop_phrase: Box::new(move || {
                 let c = s7.config.lock().unwrap();
